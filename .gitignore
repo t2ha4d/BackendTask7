@@ -1,0 +1,15 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+
+# Environment files (contain the database password)
+.env
+
+# Generated Prisma Client (re-create with: npx prisma generate)
+src/generated/
+
+# Logs and OS files
+*.log
+.DS_Store

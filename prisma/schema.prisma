@@ -1,0 +1,21 @@
+// Prisma schema: describes our database tables.
+// Docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+// The connection URL lives in prisma.config.ts (read from .env)
+datasource db {
+  provider = "postgresql"
+}
+
+// One row in the "Book" table = one library book
+model Book {
+  id        Int     @id @default(autoincrement())
+  title     String
+  author    String
+  genre     String
+  available Boolean @default(true)
+}
