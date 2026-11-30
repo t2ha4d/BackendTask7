@@ -1,47 +1,59 @@
-# Library Book Management API (Prisma + PostgreSQL)
+# Library Book Management API (Auth + Roles)
 
-A simple REST API for managing library books, built with **Express 5** and **TypeScript**.
-Books are stored in a **PostgreSQL** database through **Prisma ORM 7**, so data is kept after the server restarts.
-Request bodies are validated with **Zod**.
+A REST API for managing library books, built with **Express 5**, **TypeScript**, **Prisma ORM 7**, **PostgreSQL** and **Zod**.
 
-This is the Session 6 upgrade of the Session 4 Library API. The routes, validation, response shapes and status codes are the same; only the storage changed (in-memory array → PostgreSQL).
+This is the Session 7 version of the Library API. It adds:
+
+- user **registration and login**, with passwords hashed using **Argon2id**
+- **JWT** access tokens (15 minutes) and refresh tokens (7 days, in an **httpOnly cookie**)
+- **roles** (`USER`, `ADMIN`) and **role-based permissions** on the book endpoints
+- automated tests with **Vitest + Supertest** against a separate test database
+
+The book routes, Zod validation, response shapes and status codes are the same as in Session 6. The only change is that a valid token is now required.
 
 ## Tech stack
 
-- Node.js + Express 5
-- TypeScript
-- Prisma ORM 7 (`prisma`, `@prisma/client`, `@prisma/adapter-pg`)
-- PostgreSQL
+- Node.js + Express 5, TypeScript
+- Prisma ORM 7 (`prisma`, `@prisma/client`, `@prisma/adapter-pg`) + PostgreSQL
 - Zod (validation)
-- dotenv (loads `.env`)
-- tsx (runs TypeScript directly during development)
+- argon2 (password hashing, Argon2id)
+- jsonwebtoken (JWT), cookie-parser (reads the refresh cookie)
+- Vitest + Supertest (tests)
 
 ## Project structure
 
 ```
 prisma/
-├── schema.prisma             # Book model (database table definition)
-└── migrations/               # SQL migrations created by Prisma
-prisma.config.ts              # Prisma config (schema path + DATABASE_URL)
+├── schema.prisma             # Book + User models, Role enum
+├── migrations/               # SQL migrations (init, add_users_and_roles)
+└── seed.ts                   # Creates the first ADMIN from .env
+prisma.config.ts              # Prisma config (schema, migrations, seed, DATABASE_URL)
 src/
-├── app.ts                    # Express app setup (middlewares + routes)
+├── app.ts                    # Express app (json, cookies, routes, errors)
 ├── server.ts                 # Starts the server
-├── lib/prisma.ts             # ONE shared PrismaClient (pg adapter)
-├── generated/prisma/         # Generated Prisma Client (not committed)
-├── routes/book.routes.ts     # URL -> controller mapping
-├── controllers/book.controller.ts  # Handles requests and responses
-├── services/book.service.ts  # Database logic with Prisma
-├── types/book.ts             # Book type
-├── validation/book.schema.ts # Zod schemas for POST and PATCH
+├── lib/prisma.ts             # ONE shared PrismaClient
+├── routes/                   # auth.routes.ts, book.routes.ts (+ permissions)
+├── controllers/              # auth.controller.ts, book.controller.ts
+├── services/                 # auth.service.ts (hash, login, tokens), book.service.ts
 ├── middlewares/
-│   ├── notFound.ts           # 404 for unknown routes
-│   └── errorHandler.ts       # Global error middleware
-└── utils/AppError.ts         # Custom error with an HTTP status code
+│   ├── auth.ts               # authenticate (401) + authorize(roles) (403)
+│   ├── notFound.ts
+│   └── errorHandler.ts
+├── utils/jwt.ts              # sign / verify access and refresh tokens
+├── utils/AppError.ts
+├── validation/               # Zod schemas: auth.schema.ts, book.schema.ts
+└── types/                    # Book type, req.user type
+tests/
+├── auth.test.ts              # register, login, wrong password, refresh, logout
+├── books.test.ts             # 401 guest, 403 USER, ADMIN success
+├── setup.ts / globalSetup.ts # use + migrate the test database
+└── testDb.ts                 # refuses to run unless the DB name contains "test"
+scripts/test.cjs              # starts Vitest (fixes a Windows drive-letter issue)
 ```
 
 ## Setup
 
-Requirements: Node.js 20 or newer, and PostgreSQL running locally (default port `5432`).
+Requirements: Node.js 20+ and PostgreSQL running on `localhost:5432`.
 
 ### 1. Install dependencies
 
@@ -49,209 +61,194 @@ Requirements: Node.js 20 or newer, and PostgreSQL running locally (default port 
 npm install
 ```
 
-### 2. Create the PostgreSQL database
+### 2. Create the databases
 
-Create an empty database named `library6_db`, either in pgAdmin (right-click **Databases → Create → Database**) or with psql:
+One database for the app and one for the tests (its name **must contain `test`**):
 
 ```bash
-psql -U postgres -c "CREATE DATABASE library6_db;"
+psql -U postgres -c "CREATE DATABASE library7_db;"
+psql -U postgres -c "CREATE DATABASE library7_test_db;"
 ```
 
 ### 3. Create the `.env` file
 
-Create a file named `.env` in the project root (it is git-ignored, so it is never pushed):
+`.env` is git-ignored, so it is never pushed. Create it in the project root:
 
 ```env
-DATABASE_URL="postgresql://postgres:YOUR_PASSWORD@localhost:5432/library6_db?schema=public"
+DATABASE_URL="postgresql://postgres:YOUR_PASSWORD@localhost:5432/library7_db?schema=public"
+TEST_DATABASE_URL="postgresql://postgres:YOUR_PASSWORD@localhost:5432/library7_test_db?schema=public"
+
+# Long random secrets. Generate each one with:
+# node -e "console.log(require('crypto').randomBytes(64).toString('hex'))"
+JWT_SECRET="..."
+JWT_REFRESH_SECRET="..."
+
+# The first ADMIN account (used by npm run seed)
+ADMIN_EMAIL="admin@library.local"
+ADMIN_PASSWORD="ChooseAStrongPassword1"
 ```
 
-Replace `YOUR_PASSWORD` with your PostgreSQL password.
-
-### 4. Run the migration and generate Prisma Client
+### 4. Migrate, generate, seed
 
 ```bash
-npx prisma migrate dev     # creates the "Book" table from prisma/migrations
+npx prisma migrate dev     # creates the Book and User tables
 npx prisma generate        # generates the client into src/generated/prisma
+npm run seed               # creates the ADMIN account from .env
 ```
 
 ### 5. Start the server
 
 ```bash
-# Development mode (auto-restarts on file changes)
-npm run dev
-
-# Or build and run the compiled version
-npm run build
-npm start
+npm run dev                # development (auto-restart)
+# or
+npm run build && npm start
 ```
 
-The server runs on `http://localhost:3000` by default. Set the `PORT` environment variable to change it.
+The server runs on `http://localhost:3000` (change it with `PORT`).
 
-> Note: the database starts empty, so `GET /books` returns `[]` until you create a book.
-
-## Book model
-
-| Field       | Type    | Notes                                         |
-|-------------|---------|-----------------------------------------------|
-| `id`        | Int     | Auto-increment, generated by the database     |
-| `title`     | String  | Required, cannot be empty                     |
-| `author`    | String  | Required, cannot be empty                     |
-| `genre`     | String  | Required, cannot be empty                     |
-| `available` | Boolean | Optional on create, defaults to `true`        |
-
-## Endpoints
-
-| Method | URL          | Description          | Success status |
-|--------|--------------|----------------------|----------------|
-| GET    | `/books`     | Get all books        | 200            |
-| GET    | `/books/:id` | Get one book         | 200            |
-| POST   | `/books`     | Create a book        | 201            |
-| PATCH  | `/books/:id` | Update a book        | 200            |
-| DELETE | `/books/:id` | Delete a book        | 204            |
-
-### GET /books
+### 6. Run the tests
 
 ```bash
-curl http://localhost:3000/books
+npm test
 ```
 
-Response `200 OK`:
+The tests use `TEST_DATABASE_URL`. They apply the migrations to it and empty its tables, so your real data is never touched. If the database name does not contain `test`, the tests refuse to run.
 
-```json
-[
-  { "id": 1, "title": "Dune", "author": "Frank Herbert", "genre": "Sci-Fi", "available": true }
-]
-```
+## How authentication works
 
-### GET /books/:id
+1. **Register** → creates an account. The password is hashed with **Argon2id** and the hash is never sent back.
+2. **Login** → returns an `accessToken` (valid **15 minutes**) in the JSON body and sets a `refreshToken` cookie (valid **7 days**, `httpOnly`, `sameSite=strict`, path `/auth`, `secure` in production).
+3. Send the access token on every book request:
+   `Authorization: Bearer <accessToken>`
+4. When the access token expires, call **refresh** to get a new one. The browser or Postman sends the cookie automatically.
+5. **Logout** clears the cookie and increases the user's `tokenVersion`, so any old copy of the refresh token stops working.
+
+## Auth endpoints
+
+| Method | URL              | Body                  | Success                                 | Errors |
+|--------|------------------|-----------------------|-----------------------------------------|--------|
+| POST   | `/auth/register` | `{ email, password }` | `201` user (`id, email, role, createdAt`) | `400` invalid data, `409` email taken |
+| POST   | `/auth/login`    | `{ email, password }` | `200` `{ accessToken, user }` + cookie  | `400` invalid data, `401` wrong email/password |
+| POST   | `/auth/refresh`  | none (uses cookie)    | `200` `{ accessToken }`                 | `401` missing/invalid/revoked cookie |
+| POST   | `/auth/logout`   | none (uses cookie)    | `200` `{ message: "Logged out" }`       | none |
+
+Validation rules (Zod):
+
+- `email`: a valid email. Spaces are trimmed and it is stored in lowercase.
+- `password` (register): 8–128 characters, with at least one letter and one number.
+- Any `role` field in the register body is **ignored**. New accounts are always `USER`.
+
+Examples:
 
 ```bash
-curl http://localhost:3000/books/1
-```
-
-Response `200 OK`:
-
-```json
-{ "id": 1, "title": "Dune", "author": "Frank Herbert", "genre": "Sci-Fi", "available": true }
-```
-
-Response `404 Not Found` (book does not exist):
-
-```json
-{ "error": "Book with id 99 not found" }
-```
-
-### POST /books
-
-```bash
-curl -X POST http://localhost:3000/books \
+curl -X POST http://localhost:3000/auth/register \
   -H "Content-Type: application/json" \
-  -d '{"title": "Dune", "author": "Frank Herbert", "genre": "Sci-Fi"}'
-```
+  -d '{"email": "sara@example.com", "password": "secret123"}'
+# 201 {"id":2,"email":"sara@example.com","role":"USER","createdAt":"..."}
 
-Response `201 Created`:
-
-```json
-{ "id": 1, "title": "Dune", "author": "Frank Herbert", "genre": "Sci-Fi", "available": true }
-```
-
-Response `400 Bad Request` (invalid data):
-
-```json
-{
-  "error": "Invalid data",
-  "details": [
-    { "field": "title", "message": "Title is required" },
-    { "field": "available", "message": "Invalid input: expected boolean, received string" }
-  ]
-}
-```
-
-### PATCH /books/:id
-
-All fields are optional, but at least one must be sent.
-
-```bash
-curl -X PATCH http://localhost:3000/books/1 \
+curl -X POST http://localhost:3000/auth/login -c cookies.txt \
   -H "Content-Type: application/json" \
-  -d '{"available": false}'
+  -d '{"email": "sara@example.com", "password": "secret123"}'
+# 200 {"accessToken":"eyJ...","user":{...}}
+
+curl http://localhost:3000/books -H "Authorization: Bearer eyJ..."
+
+curl -X POST http://localhost:3000/auth/refresh -b cookies.txt
+curl -X POST http://localhost:3000/auth/logout  -b cookies.txt
 ```
 
-Response `200 OK`:
+Login uses the same message (`Invalid email or password`) for an unknown email and for a wrong password, so nobody can find out which emails are registered.
+
+## Permissions
+
+| Endpoint             | Action            | Guest (no token) | USER    | ADMIN   |
+|----------------------|-------------------|------------------|---------|---------|
+| `GET /books`         | View books        | 401              | ✅ 200  | ✅ 200  |
+| `GET /books/:id`     | View book details | 401              | ✅ 200  | ✅ 200  |
+| `POST /books`        | Add a book        | 401              | ❌ 403  | ✅ 201  |
+| `PATCH /books/:id`   | Update a book     | 401              | ❌ 403  | ✅ 200  |
+| `DELETE /books/:id`  | Delete a book     | 401              | ❌ 403  | ✅ 204  |
+
+- **401 Unauthorized** = "we don't know who you are" (no token, a fake token, or an expired one).
+- **403 Forbidden** = "we know who you are, but you are not allowed to do this".
+
+The check order is: token first (401), then role (403), then the normal validation and 404 logic.
+
+## How to get an ADMIN
+
+Registration always creates a `USER`, so admins are created by the seed script:
+
+1. Put `ADMIN_EMAIL` and `ADMIN_PASSWORD` in `.env` (the password follows the same rules as registration).
+2. Run `npm run seed`.
+3. Log in with that email and password. The token you get has the `ADMIN` role.
+
+Running the seed again is safe: it updates the same account and resets its password to the value in `.env`.
+The seed never prints the password.
+
+## Book endpoints
+
+Same as Session 6. All of them now need `Authorization: Bearer <token>`.
+
+| Method | URL          | Description   | Success |
+|--------|--------------|---------------|---------|
+| GET    | `/books`     | Get all books | 200     |
+| GET    | `/books/:id` | Get one book  | 200     |
+| POST   | `/books`     | Create a book | 201     |
+| PATCH  | `/books/:id` | Update a book | 200     |
+| DELETE | `/books/:id` | Delete a book | 204     |
+
+Book body: `title`, `author`, `genre` (non-empty strings), and `available` (boolean, default `true`). PATCH needs at least one field.
+
+## Error responses
+
+Every error is JSON:
+
+| Status | When |
+|--------|------|
+| 400 | Invalid body (Zod), malformed JSON, or an id that is not a positive integer |
+| 401 | Missing/invalid/expired access token, wrong login, bad refresh cookie |
+| 403 | Logged in, but the role is not allowed (USER trying to add/update/delete) |
+| 404 | Book not found, or unknown route |
+| 409 | Email already registered |
+| 500 | Unexpected server error |
 
 ```json
-{ "id": 1, "title": "Dune", "author": "Frank Herbert", "genre": "Sci-Fi", "available": false }
+{ "error": "Authentication required" }
+{ "error": "You do not have permission to do this" }
+{ "error": "Invalid data", "details": [{ "field": "email", "message": "Invalid email address" }] }
 ```
-
-Response `400 Bad Request` (empty body):
-
-```json
-{
-  "error": "Invalid data",
-  "details": [{ "field": "", "message": "Provide at least one field to update" }]
-}
-```
-
-Response `404 Not Found` (book does not exist):
-
-```json
-{ "error": "Book with id 99 not found" }
-```
-
-### DELETE /books/:id
-
-```bash
-curl -X DELETE http://localhost:3000/books/1
-```
-
-Response `204 No Content` (empty body).
-
-Response `404 Not Found`:
-
-```json
-{ "error": "Book with id 1 not found" }
-```
-
-## Error handling
-
-All errors pass through a global error middleware and return JSON:
-
-| Status | When                                                         |
-|--------|--------------------------------------------------------------|
-| 400    | Invalid body (Zod), malformed JSON, or an id that is not a positive integer |
-| 404    | Book not found (get, update or delete), or unknown route     |
-| 500    | Unexpected server error                                      |
-
-When Prisma cannot find a book to update or delete, it throws error code `P2025`. The service turns that error into the same `404` response the API returned before.
-
-## Data persistence
-
-Books are saved in PostgreSQL, so they survive a restart:
-
-1. `POST /books` to create a book.
-2. Stop the server (Ctrl+C) and start it again.
-3. `GET /books` still returns the book. You can also see it in pgAdmin under
-   **library6_db → Schemas → public → Tables → Book** (right-click → View/Edit Data).
 
 ## Postman
 
-Import `library-api.postman_collection.json` into Postman. It uses two collection variables:
+Import `library-api.postman_collection.json`.
 
-- `baseUrl` (default `http://localhost:3000`)
-- `bookId`: **Create book** saves the new book's id here, so Get, Update and Delete use the right id.
+1. Run `npm run seed`, then set the collection variable **`adminPassword`** to the `ADMIN_PASSWORD` from your `.env`.
+2. Run the folders in order (or use the Collection Runner):
+   - **Auth**: register (a new email each run; tries `role: ADMIN` and still gets `USER`), duplicate (409), invalid (400), wrong password (401), login as USER, login as ADMIN, refresh, logout, refresh after logout (401). The tokens are saved into `userToken` / `adminToken`.
+   - **Books as ADMIN**: create (201), list, get, update.
+   - **Books as USER**: list and get (200); create, update and delete (403).
+   - **Books as Guest**: every endpoint returns 401, and so does an invalid token.
+   - **Errors**: the 400/404 cases from Session 6.
+   - **Cleanup**: deletes the book (204).
 
-The **Errors** folder contains the 404 and 400 cases.
+Every request has a test script that checks the expected status code.
 
 ## AI Usage & Verification
 
 **What AI did:**
 
-- Claude Code (Anthropic's AI coding assistant) wrote the code for this upgrade: the Prisma setup and `Book` model, the `init` migration, the shared Prisma client (`src/lib/prisma.ts`), the async Prisma-based book service and controllers, the updated Postman collection, and this README.
-- While testing, Claude Code also found and fixed one bug: a very large id (bigger than a PostgreSQL `INTEGER`) caused a 500 error. It now returns 404, like the original API.
+- Claude Code (Anthropic's AI coding assistant) set up the project for Session 7: it pointed the git remote to `BackendTask7`, created the `library7_db` and `library7_test_db` databases, and generated the JWT secrets in `.env`.
+- It wrote the `User` model, `Role` enum and migration; the register/login/refresh/logout code (Zod, Argon2id, JWT, httpOnly cookie); the `authenticate` / `authorize` middlewares; the role rules on the book routes; the admin seed script; the Vitest/Supertest tests; the Postman collection; and this README.
+- It found and worked around a Windows problem: Vitest fails when the folder path starts with a lowercase drive letter (`d:\` instead of `D:\`). `scripts/test.cjs` fixes the drive letter before starting Vitest.
 
-**What I reviewed and verified:**
+**What was verified:**
 
-- I reviewed the code to understand how Prisma replaces the old in-memory array.
-- I tested all 5 endpoints and the error cases (404 for missing books, 400 for invalid data) in Postman using the included collection.
-- I checked in pgAdmin that the `Book` table exists in `library6_db` and that the rows match what the API returns.
-- I restarted the server and confirmed that a created book was still there (data persistence).
+- `npm run build` compiles with no TypeScript errors.
+- `npm test`: **23 tests pass**. They cover register (USER role only, no hash returned, Argon2id hash stored), invalid input (400), duplicate email (409), login, wrong password (401), refresh, logout (and the old refresh token is rejected afterwards), 401 for guests and invalid tokens on all 5 book endpoints, 403 for USER on add/update/delete, and ADMIN success on add/update/delete.
+- The tests use only `library7_test_db`. After the test run, `library7_db` still held exactly the data created by hand (2 users, 1 book), and pointing `TEST_DATABASE_URL` at `library7_db` makes the tests refuse to start.
+- Manual `curl` checks against the running server: guest 401, USER 403 on create, ADMIN 201 on create, the cookie is set with `HttpOnly` and `Path=/auth`, refresh returns a new token, and the server log contains no passwords.
+
+**What I should still check myself:**
+
+- Read through the auth code and make sure I understand each step (hash → verify → sign token → check token → check role).
+- Run the Postman collection after setting `adminPassword`, and look at the `User` table in pgAdmin to confirm the passwords are stored as `$argon2id$...` hashes.
