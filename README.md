@@ -72,20 +72,28 @@ psql -U postgres -c "CREATE DATABASE library7_test_db;"
 
 ### 3. Create the `.env` file
 
-`.env` is git-ignored, so it is never pushed. Create it in the project root:
+Copy the example file, then edit `.env`:
 
-```env
-DATABASE_URL="postgresql://postgres:YOUR_PASSWORD@localhost:5432/library7_db?schema=public"
-TEST_DATABASE_URL="postgresql://postgres:YOUR_PASSWORD@localhost:5432/library7_test_db?schema=public"
+```bash
+cp .env.example .env        # Windows PowerShell: Copy-Item .env.example .env
+```
 
-# Long random secrets. Generate each one with:
-# node -e "console.log(require('crypto').randomBytes(64).toString('hex'))"
-JWT_SECRET="..."
-JWT_REFRESH_SECRET="..."
+`.env.example` is committed and holds only placeholders. `.env` is git-ignored, so your real values are never pushed.
 
-# The first ADMIN account (used by npm run seed)
-ADMIN_EMAIL="admin@library.local"
-ADMIN_PASSWORD="ChooseAStrongPassword1"
+| Variable             | What to put                                                        |
+|----------------------|--------------------------------------------------------------------|
+| `DATABASE_URL`       | Replace `YOUR_PASSWORD` with your PostgreSQL password (`library7_db`) |
+| `TEST_DATABASE_URL`  | Same password; database `library7_test_db` (name must contain `test`) |
+| `JWT_SECRET`         | A long random string (see the command below)                       |
+| `JWT_REFRESH_SECRET` | A **different** long random string                                 |
+| `ADMIN_EMAIL`        | Email of the first admin (used by `npm run seed`)                  |
+| `ADMIN_PASSWORD`     | Its password: 8–128 characters, with a letter and a number         |
+| `PORT`               | Optional, defaults to `3000`                                       |
+
+Generate each JWT secret with:
+
+```bash
+node -e "console.log(require('crypto').randomBytes(64).toString('hex'))"
 ```
 
 ### 4. Migrate, generate, seed
